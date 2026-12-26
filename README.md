@@ -1,2 +1,3 @@
 # schedule
-aplikasi schedule cutting
+aplikasi schedule Cutting YTI
+by : Aditya
