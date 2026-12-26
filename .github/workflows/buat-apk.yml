@@ -1,0 +1,429 @@
+# =====================================================================
+#  Buat APK dari web Google Apps Script (updateschedule, IE Cutting, Retur, dll.)
+#  Cara pakai: tab Actions → "Buat APK" → Run workflow → isi link web → Run.
+#  Selesai ±5 menit → APK ada di bagian Releases (kanan halaman repo).
+# =====================================================================
+name: Buat APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Link web (https://script.google.com/macros/s/.../exec)'
+        required: true
+      nama:
+        description: 'Nama aplikasi di HP'
+        required: true
+        default: 'Schedule Cutting'
+      versi:
+        description: 'Nomor versi (angka; naikkan setiap membuat APK baru: 1, 2, 3 ...)'
+        required: true
+        default: '1'
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      WEB_URL: ${{ github.event.inputs.url }}
+      NAMA_APP: ${{ github.event.inputs.nama }}
+      VERSI: ${{ github.event.inputs.versi }}
+    steps:
+      - name: Cek isian
+        run: |
+          echo "$WEB_URL" | grep -Eq '^https://script\.google\.com/[A-Za-z0-9_./?=&%-]+$' || { echo "::error::Link web harus diawali https://script.google.com/ (salin dari menu 🌐 Link tampilan web)"; exit 1; }
+          echo "$VERSI" | grep -Eq '^[0-9]{1,6}$' || { echo "::error::Versi harus angka, mis. 1"; exit 1; }
+          echo "$NAMA_APP" | grep -Eq '^[A-Za-z][A-Za-z0-9 ._-]{0,29}$' || { echo "::error::Nama aplikasi diawali huruf; hanya huruf, angka, spasi (maks 30)"; exit 1; }
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Tulis proyek Android
+        run: |
+          mkdir -p "$(dirname 'settings.gradle')"
+          cat > 'settings.gradle' <<'BERKAS_AKHIR'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'ScheduleCutting'
+          include ':app'
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'build.gradle')"
+          cat > 'build.gradle' <<'BERKAS_AKHIR'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'gradle.properties')"
+          cat > 'gradle.properties' <<'BERKAS_AKHIR'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.nonTransitiveRClass=true
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/build.gradle')"
+          cat > 'app/build.gradle' <<'BERKAS_AKHIR'
+          plugins { id 'com.android.application' }
+
+          def versi = (System.getenv('VERSI') ?: '1').trim()
+          def namaApp = (System.getenv('NAMA_APP') ?: 'Schedule Cutting').trim()
+          def kode = namaApp.toLowerCase().replaceAll('[^a-z0-9]', '')
+          android {
+              namespace 'id.cutting.schedule'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'id.cutting.app' + kode   // nama sama = memperbarui aplikasi yang sama; nama beda = aplikasi terpisah
+                  minSdk 26
+                  targetSdk 34
+                  versionCode versi.toInteger()
+                  versionName versi + '.0'
+                  buildConfigField 'String', 'WEB_URL', '"' + (System.getenv('WEB_URL') ?: '').trim() + '"'
+                  resValue 'string', 'app_name', namaApp
+              }
+              buildFeatures { buildConfig true }
+              signingConfigs {
+                  tetap {
+                      storeFile file('kunci.jks')
+                      storePassword 'cutting123'
+                      keyAlias 'cutting'
+                      keyPassword 'cutting123'
+                  }
+              }
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                      signingConfig signingConfigs.tetap
+                  }
+              }
+              lint {
+                  checkReleaseBuilds false
+                  abortOnError false
+              }
+          }
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/src/main/AndroidManifest.xml')"
+          cat > 'app/src/main/AndroidManifest.xml' <<'BERKAS_AKHIR'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <application
+                  android:label="@string/app_name"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
+                  android:allowBackup="true"
+                  android:usesCleartextTraffic="false"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/src/main/res/values/warna.xml')"
+          cat > 'app/src/main/res/values/warna.xml' <<'BERKAS_AKHIR'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ikon_latar">#3D2B73</color>
+          </resources>
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml')"
+          cat > 'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml' <<'BERKAS_AKHIR'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ikon_latar" />
+              <foreground android:drawable="@drawable/ikon_depan" />
+          </adaptive-icon>
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ikon_depan.xml')"
+          cat > 'app/src/main/res/drawable/ikon_depan.xml' <<'BERKAS_AKHIR'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#FFFFFF" android:pathData="M38,32h32a4,4 0 0 1 4,4v42a4,4 0 0 1 -4,4h-32a4,4 0 0 1 -4,-4v-42a4,4 0 0 1 4,-4z" />
+              <path android:fillColor="#F2C14E" android:pathData="M46,27h16a3,3 0 0 1 3,3v5h-22v-5a3,3 0 0 1 3,-3z" />
+              <path android:fillColor="#8A7FB0" android:pathData="M42,45h24v4h-24z M42,54h24v4h-24z M42,63h12v4h-12z" />
+              <path android:fillColor="#00000000" android:strokeColor="#2E9E5B" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M57,70l5,5l11,-13" />
+          </vector>
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/src/main/java/id/cutting/schedule/MainActivity.java')"
+          cat > 'app/src/main/java/id/cutting/schedule/MainActivity.java' <<'BERKAS_AKHIR'
+          package id.cutting.schedule;
+
+          import android.app.Activity;
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.CookieManager;
+          import android.webkit.DownloadListener;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.URLUtil;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceError;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Toast;
+
+          import java.io.OutputStream;
+
+          /**
+           * Aplikasi pembungkus web Schedule Cutting (Google Apps Script).
+           * Semua isi tetap dari web: setiap kali web diperbarui (Versi baru), aplikasi ikut berubah tanpa pasang ulang.
+           */
+          public class MainActivity extends Activity {
+              private static final String URL_WEB = BuildConfig.WEB_URL;
+              private static final int REQ_FILE = 7;
+
+              private WebView web;
+              private ValueCallback<Uri[]> pilihFile;
+              private long kembaliTerakhir = 0;
+
+              @Override
+              protected void onCreate(Bundle simpanan) {
+                  super.onCreate(simpanan);
+                  getWindow().setStatusBarColor(Color.parseColor("#1B1433"));
+                  getWindow().setNavigationBarColor(Color.parseColor("#1B1433"));
+
+                  web = new WebView(this);
+                  web.setBackgroundColor(Color.parseColor("#F3F1F8"));
+                  setContentView(web);
+
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setDatabaseEnabled(true);
+                  s.setUseWideViewPort(true);
+                  s.setLoadWithOverviewMode(true);
+                  s.setSupportZoom(false);
+                  s.setBuiltInZoomControls(false);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setCacheMode(WebSettings.LOAD_DEFAULT);
+                  s.setSupportMultipleWindows(false);
+                  s.setJavaScriptCanOpenWindowsAutomatically(false);
+                  s.setUserAgentString(s.getUserAgentString().replace("; wv", "") + " ScheduleCuttingApp/" + BuildConfig.VERSION_NAME);
+
+                  CookieManager cm = CookieManager.getInstance();
+                  cm.setAcceptCookie(true);
+                  cm.setAcceptThirdPartyCookies(web, true);
+
+                  web.addJavascriptInterface(new Jembatan(), "AplikasiHP");
+
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          if (!r.isForMainFrame()) return false;
+                          Uri u = r.getUrl();
+                          String sk = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+                          if (sk.equals("http") || sk.equals("https")) {
+                              String h = u.getHost() == null ? "" : u.getHost().toLowerCase();
+                              if (h.endsWith("google.com") || h.endsWith("googleusercontent.com") || h.endsWith("gstatic.com")) return false;
+                          }
+                          if (sk.equals("data") || sk.equals("blob") || sk.equals("about") || sk.equals("javascript")) return false;
+                          bukaLuar(u);
+                          return true;
+                      }
+
+                      @Override
+                      public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                          if (r.isForMainFrame()) halamanGagal();
+                      }
+                  });
+
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                          if (pilihFile != null) pilihFile.onReceiveValue(null);
+                          pilihFile = cb;
+                          try {
+                              startActivityForResult(p.createIntent(), REQ_FILE);
+                          } catch (Exception e) {
+                              pilihFile = null;
+                              return false;
+                          }
+                          return true;
+                      }
+                  });
+
+                  web.setDownloadListener(new DownloadListener() {
+                      @Override
+                      public void onDownloadStart(String url, String ua, String cd, String mime, long panjang) {
+                          if (url.startsWith("data:")) simpanData(url, URLUtil.guessFileName(url, cd, mime), false);
+                          else if (url.startsWith("http")) bukaLuar(Uri.parse(url));
+                          else pesan("Unduhan ini tidak bisa dari aplikasi. Buka web di Chrome untuk mengunduh.");
+                      }
+                  });
+
+                  if (URL_WEB == null || URL_WEB.isEmpty()) {
+                      web.loadDataWithBaseURL(null, "<h3 style='font-family:sans-serif;padding:20px'>Link web belum diisi saat membuat APK.</h3>", "text/html", "utf-8", null);
+                  } else {
+                      web.loadUrl(URL_WEB);
+                  }
+              }
+
+              private void bukaLuar(Uri u) {
+                  try {
+                      startActivity(new Intent(Intent.ACTION_VIEW, u));
+                  } catch (Exception e) {
+                      pesan("Tidak ada aplikasi untuk membuka link ini.");
+                  }
+              }
+
+              private void pesan(String t) {
+                  Toast.makeText(this, t, Toast.LENGTH_LONG).show();
+              }
+
+              private void halamanGagal() {
+                  String html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
+                          + "<body style='font-family:sans-serif;background:#F3F1F8;color:#1B1433;text-align:center;padding:60px 24px'>"
+                          + "<div style='font-size:54px'>📶</div><h2>Tidak tersambung</h2>"
+                          + "<p style='color:#555'>Periksa sinyal / data internet HP, lalu coba lagi.</p>"
+                          + "<button onclick='AplikasiHP.ulang()' style='margin-top:18px;font-size:17px;padding:13px 28px;border:0;border-radius:12px;background:#3D2B73;color:#fff'>⟳ Coba lagi</button>"
+                          + "</body></html>";
+                  web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+              }
+
+              /** data:...;base64,xxxx → simpan ke Galeri (gambar) / Download, atau bagikan (WhatsApp, dll.) */
+              private void simpanData(String dataUrl, String nama, boolean bagikan) {
+                  if (Build.VERSION.SDK_INT < 29) {
+                      pesan("Simpan / bagikan gambar dari aplikasi butuh Android 10 ke atas.");
+                      return;
+                  }
+                  try {
+                      int koma = dataUrl.indexOf(',');
+                      String kepala = dataUrl.substring(5, koma);
+                      String mime = kepala.split(";")[0];
+                      if (mime.isEmpty()) mime = "application/octet-stream";
+                      byte[] isi = kepala.contains("base64")
+                              ? Base64.decode(dataUrl.substring(koma + 1), Base64.DEFAULT)
+                              : Uri.decode(dataUrl.substring(koma + 1)).getBytes("UTF-8");
+                      if (nama == null || nama.trim().isEmpty()) nama = "schedule_" + System.currentTimeMillis();
+                      nama = nama.replaceAll("[\\\\/:*?\"<>|]+", "_");
+
+                      boolean gambar = mime.startsWith("image/");
+                      ContentValues cv = new ContentValues();
+                      cv.put(MediaStore.MediaColumns.DISPLAY_NAME, nama);
+                      cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                      cv.put(MediaStore.MediaColumns.RELATIVE_PATH, (gambar ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_DOWNLOADS) + "/Schedule Cutting");
+                      ContentResolver cr = getContentResolver();
+                      Uri tujuan = cr.insert(gambar ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI : MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                      if (tujuan == null) throw new Exception("tidak bisa membuat file");
+                      OutputStream os = cr.openOutputStream(tujuan);
+                      if (os == null) throw new Exception("tidak bisa menulis file");
+                      os.write(isi);
+                      os.close();
+
+                      if (bagikan) {
+                          Intent kirim = new Intent(Intent.ACTION_SEND);
+                          kirim.setType(mime);
+                          kirim.putExtra(Intent.EXTRA_STREAM, tujuan);
+                          kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                          startActivity(Intent.createChooser(kirim, "Bagikan ke…"));
+                      } else {
+                          pesan("✅ Tersimpan di " + (gambar ? "Galeri › Pictures" : "Download") + " › Schedule Cutting");
+                      }
+                  } catch (Exception e) {
+                      pesan("Gagal menyimpan: " + e.getMessage());
+                  }
+              }
+
+              /** dipanggil dari web (window.AplikasiHP) */
+              public class Jembatan {
+                  @JavascriptInterface
+                  public void simpan(final String dataUrl, final String nama) {
+                      runOnUiThread(new Runnable() { public void run() { simpanData(dataUrl, nama, false); } });
+                  }
+
+                  @JavascriptInterface
+                  public void bagi(final String dataUrl, final String nama) {
+                      runOnUiThread(new Runnable() { public void run() { simpanData(dataUrl, nama, true); } });
+                  }
+
+                  @JavascriptInterface
+                  public void ulang() {
+                      runOnUiThread(new Runnable() { public void run() { web.loadUrl(URL_WEB); } });
+                  }
+
+                  @JavascriptInterface
+                  public String versi() {
+                      return BuildConfig.VERSION_NAME;
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int req, int hasil, Intent data) {
+                  super.onActivityResult(req, hasil, data);
+                  if (req == REQ_FILE && pilihFile != null) {
+                      pilihFile.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(hasil, data));
+                      pilihFile = null;
+                  }
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (web.canGoBack()) {
+                      web.goBack();
+                      return;
+                  }
+                  long kini = System.currentTimeMillis();
+                  if (kini - kembaliTerakhir < 2000) {
+                      super.onBackPressed();
+                      return;
+                  }
+                  kembaliTerakhir = kini;
+                  Toast.makeText(this, "Tekan kembali sekali lagi untuk keluar", Toast.LENGTH_SHORT).show();
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  web.onPause();
+                  CookieManager.getInstance().flush();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  web.onResume();
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (web != null) web.destroy();
+                  super.onDestroy();
+              }
+          }
+          BERKAS_AKHIR
+          echo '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' | base64 -d > app/kunci.jks
+
+      - name: Bangun APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Terbitkan APK di Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NAMA_FILE="ScheduleCutting-v${VERSI}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$NAMA_FILE"
+          gh release create "v${VERSI}-${GITHUB_RUN_NUMBER}" "$NAMA_FILE" --title "${NAMA_APP} versi ${VERSI}" --notes "Unduh ${NAMA_FILE} di bawah ini dari HP, lalu pasang."
