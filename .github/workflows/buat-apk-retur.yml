@@ -1,5 +1,5 @@
 # =====================================================================
-#  Buat APK "Retur Afkir Cutting" dari web Google Apps Script
+#  Buat APK "Retur Afkir Cutting" dari web Google Apps Script yaa
 #  Cara pakai: tab Actions → "Buat APK Retur Afkir" → Run workflow → isi versi (naikkan tiap kali) → Run.
 #  Selesai ±5 menit → APK ada di bagian Releases. Aplikasi yang sudah terpasang memberi tahu ada versi baru
 #  (cek otomatis saat dibuka) → tekan Perbarui. Isi web cukup diperbarui lewat Deploy → Versi baru (tanpa APK baru).
