@@ -1,0 +1,1090 @@
+# =====================================================================
+#  Buat APK "Retur Afkir Cutting" dari web Google Apps Script
+#  Cara pakai: tab Actions → "Buat APK Retur Afkir" → Run workflow → isi versi (naikkan tiap kali) → Run.
+#  Selesai ±5 menit → APK ada di bagian Releases. Aplikasi yang sudah terpasang memberi tahu ada versi baru
+#  (cek otomatis saat dibuka) → tekan Perbarui. Isi web cukup diperbarui lewat Deploy → Versi baru (tanpa APK baru).
+# =====================================================================
+name: Buat APK Retur Afkir
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Link web (https://script.google.com/macros/s/.../exec)'
+        required: true
+        default: 'https://script.google.com/macros/s/AKfycbwF6LBSTfNEekctVivf4pG_I-1RR6bIrT4_XKjWo0YSVM7Txc01zDXjGopWMYsuzhcng/exec'
+      nama:
+        description: 'Nama aplikasi di HP'
+        required: true
+        default: 'Retur Afkir Cutting'
+      versi:
+        description: 'Nomor versi (angka; naikkan setiap membuat APK baru: 1, 2, 3 ...)'
+        required: true
+        default: '1'
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      WEB_URL: ${{ github.event.inputs.url }}
+      NAMA_APP: ${{ github.event.inputs.nama }}
+      VERSI: ${{ github.event.inputs.versi }}
+    steps:
+      - name: Cek isian
+        run: |
+          echo "$WEB_URL" | grep -Eq '^https://script\.google\.com/[A-Za-z0-9_./?=&%-]+$' || { echo "::error::Link web harus diawali https://script.google.com/ (salin dari menu 🌐 Link tampilan web)"; exit 1; }
+          echo "$VERSI" | grep -Eq '^[0-9]{1,6}$' || { echo "::error::Versi harus angka, mis. 1"; exit 1; }
+          echo "$NAMA_APP" | grep -Eq '^[A-Za-z][A-Za-z0-9 ._-]{0,29}$' || { echo "::error::Nama aplikasi diawali huruf; hanya huruf, angka, spasi (maks 30)"; exit 1; }
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Tulis proyek Android
+        run: |
+          mkdir -p "$(dirname 'settings.gradle')"
+          cat > 'settings.gradle' <<'BERKAS_AKHIR'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'ReturAfkirCutting'
+          include ':app'
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'build.gradle')"
+          cat > 'build.gradle' <<'BERKAS_AKHIR'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'gradle.properties')"
+          cat > 'gradle.properties' <<'BERKAS_AKHIR'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.nonTransitiveRClass=true
+          android.useAndroidX=true
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/build.gradle')"
+          cat > 'app/build.gradle' <<'BERKAS_AKHIR'
+          plugins { id 'com.android.application' }
+
+          def versi = (System.getenv('VERSI') ?: '1').trim()
+          def namaApp = (System.getenv('NAMA_APP') ?: 'Retur Afkir Cutting').trim()
+          def kode = namaApp.toLowerCase().replaceAll('[^a-z0-9]', '')
+          def namaFile = namaApp.replaceAll('[^A-Za-z0-9]', '')
+          android {
+              namespace 'id.cutting.retur'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'id.cutting.app' + kode   // nama sama = memperbarui aplikasi yang sama; nama beda = aplikasi terpisah
+                  minSdk 26
+                  targetSdk 34
+                  versionCode versi.toInteger()
+                  versionName versi + '.0'
+                  buildConfigField 'String', 'WEB_URL', '"' + (System.getenv('WEB_URL') ?: '').trim() + '"'
+                  resValue 'string', 'app_name', namaApp
+                  buildConfigField 'String', 'GH_REPO', '"' + (System.getenv('GITHUB_REPOSITORY') ?: '') + '"'
+                  buildConfigField 'String', 'APK_AWALAN', '"' + namaFile + '-v"'
+              }
+              buildFeatures { buildConfig true }
+              signingConfigs {
+                  tetap {
+                      storeFile file('kunci.jks')
+                      storePassword 'cutting123'
+                      keyAlias 'cutting'
+                      keyPassword 'cutting123'
+                  }
+              }
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                      signingConfig signingConfigs.tetap
+                  }
+              }
+              lint {
+                  checkReleaseBuilds false
+                  abortOnError false
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+          dependencies {
+              implementation 'androidx.webkit:webkit:1.11.0'
+          }
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/src/main/AndroidManifest.xml')"
+          cat > 'app/src/main/AndroidManifest.xml' <<'BERKAS_AKHIR'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+              <application
+                  android:label="@string/app_name"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
+                  android:allowBackup="true"
+                  android:usesCleartextTraffic="false"
+                  android:theme="@style/TemaRetur">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/src/main/res/values/warna.xml')"
+          cat > 'app/src/main/res/values/warna.xml' <<'BERKAS_AKHIR'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ikon_latar">#243B53</color>
+          </resources>
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml')"
+          cat > 'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml' <<'BERKAS_AKHIR'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ikon_latar" />
+              <foreground android:drawable="@drawable/ikon_depan" />
+          </adaptive-icon>
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ikon_depan.xml')"
+          cat > 'app/src/main/res/drawable/ikon_depan.xml' <<'BERKAS_AKHIR'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#FFFFFF" android:pathData="M38,30h24l12,12v32a4,4 0 0 1 -4,4h-32a4,4 0 0 1 -4,-4v-40a4,4 0 0 1 4,-4z" />
+              <path android:fillColor="#C9D6E3" android:pathData="M62,30v12h12z" />
+              <path android:fillColor="#00000000" android:strokeColor="#E3B95B" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M64,64h-18a8,8 0 0 1 0,-16h12" />
+              <path android:fillColor="#00000000" android:strokeColor="#E3B95B" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M54,42l6,6l-6,6" />
+          </vector>
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/src/main/res/values/tema.xml')"
+          cat > 'app/src/main/res/values/tema.xml' <<'BERKAS_AKHIR'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <!-- latar biru tua sejak aplikasi dibuka: tidak ada kilatan putih sebelum layar pembuka -->
+              <style name="TemaRetur" parent="@android:style/Theme.Material.NoActionBar">
+                  <item name="android:windowBackground">@color/ikon_latar</item>
+                  <item name="android:statusBarColor">#1B2B3D</item>
+                  <item name="android:navigationBarColor">#1B2B3D</item>
+              </style>
+          </resources>
+          BERKAS_AKHIR
+          mkdir -p "$(dirname 'app/src/main/java/id/cutting/retur/MainActivity.java')"
+          cat > 'app/src/main/java/id/cutting/retur/MainActivity.java' <<'BERKAS_AKHIR'
+          package id.cutting.retur;
+
+          import android.app.Activity;
+          import android.app.DownloadManager;
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.animation.ObjectAnimator;
+          import android.animation.ValueAnimator;
+          import android.database.Cursor;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.print.PrintAttributes;
+          import android.print.PrintDocumentAdapter;
+          import android.print.PrintManager;
+          import android.provider.MediaStore;
+          import android.provider.Settings;
+          import android.util.Base64;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.webkit.CookieManager;
+          import android.webkit.DownloadListener;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.URLUtil;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceError;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.ProgressBar;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import androidx.webkit.WebViewCompat;
+          import androidx.webkit.WebViewFeature;
+
+          import java.io.BufferedReader;
+          import java.io.InputStreamReader;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.util.ArrayList;
+          import java.util.HashSet;
+          import java.util.Set;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          /**
+           * Aplikasi "Retur Afkir Cutting": pembungkus web Google Apps Script.
+           * Isi aplikasi = web. Web diperbarui (Deploy → Versi baru) → aplikasi ikut berubah tanpa pasang ulang.
+           * Aplikasi baru (APK) dari GitHub cukup lewat "cek update" di dalam aplikasi.
+           */
+          public class MainActivity extends Activity {
+
+              private static final String URL_WEB = BuildConfig.WEB_URL;
+              private static final int REQ_FILE = 7;
+              private static final String WARNA_GELAP = "#1B2B3D";
+              private static final String WARNA_UTAMA = "#243B53";
+              private static final String WARNA_EMAS = "#E3B95B";
+              private static final String WARNA_LATAR = "#F4F6F8";
+
+              /** Halaman luar Google (spanduk "Aplikasi ini dibuat oleh pengguna Google Apps Script") disembunyikan:
+               *  bingkai web kita dibuat memenuhi layar → tanpa spanduk, tanpa sisa putih di bawah, tidak perlu dicubit. */
+              private static final String JS_PENUH =
+                      "(function(){try{if(location.hostname.indexOf('script.google.com')<0)return;"
+                      + "var f=document.querySelector('iframe#sandboxFrame,iframe[src*=\"googleusercontent\"]');if(!f)return;"
+                      + "if(!document.getElementById('apkPenuh')){var s=document.createElement('style');s.id='apkPenuh';"
+                      + "s.textContent='html,body{margin:0!important;padding:0!important;overflow:hidden!important;height:100%!important;background:" + WARNA_LATAR + "!important}"
+                      + "iframe#sandboxFrame,iframe[src*=\"googleusercontent\"]{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;"
+                      + "width:100%!important;height:100%!important;max-width:none!important;border:0!important;margin:0!important;z-index:2147483647!important}';"
+                      + "(document.head||document.documentElement).appendChild(s);}"
+                      + "window.scrollTo(0,0);}catch(e){}})();";
+
+              /** Dipasang di SEMUA bingkai sejak awal halaman: tombol unduh / bagikan / cetak di web memakai fitur HP. */
+              private static final String JS_JEMBATAN =
+                      "(function(){try{if(!window.AplikasiHP||window.__apkRetur)return;window.__apkRetur=1;"
+                      + "var keData=function(b,cb){var r=new FileReader();r.onload=function(){cb(r.result)};r.readAsDataURL(b);};"
+                      // link unduhan (blob:/data:) → simpan ke HP
+                      + "document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[download]'):null;if(!a)return;"
+                      + "var h=a.href||'';if(!/^(blob|data):/i.test(h))return;e.preventDefault();e.stopImmediatePropagation();var nm=a.getAttribute('download')||'file';"
+                      + "if(/^data:/i.test(h)){AplikasiHP.simpan(h,nm);return;}"
+                      + "fetch(h).then(function(r){return r.blob()}).then(function(b){keData(b,function(d){AplikasiHP.simpan(d,nm)})})['catch'](function(){});},true);"
+                      // navigator.share → menu bagikan Android (WhatsApp, dll.)
+                      + "try{navigator.canShare=function(d){return !!(d&&((d.files&&d.files.length)||d.text||d.url))};"
+                      + "navigator.share=function(d){return new Promise(function(ok,no){var f=(d&&d.files)?Array.prototype.slice.call(d.files):[];"
+                      + "if(!f.length){if(d&&(d.text||d.url)){AplikasiHP.bagiTeks((d.text||'')+(d.url?' '+d.url:''));ok();}else no(new Error('kosong'));return;}"
+                      + "var hasil=[],n=0;f.forEach(function(x,i){keData(x,function(u){hasil[i]=[u,x.name||('file'+i)];if(++n===f.length){AplikasiHP.bagiBanyak(JSON.stringify(hasil));ok();}})});});};}catch(e2){}"
+                      // window.print → cetak lewat Android (halaman laporan memakai gambar per halaman di #cetakArea)
+                      + "window.print=function(){var g=document.querySelectorAll('#cetakArea img'),h;"
+                      + "if(g.length){h='<html><head><meta charset=\"utf-8\"><style>@page{size:A4 landscape;margin:0}body{margin:0}img{width:100%;display:block;page-break-after:always}img:last-child{page-break-after:auto}</style></head><body>';"
+                      + "for(var i=0;i<g.length;i++)h+='<img src=\"'+g[i].src+'\">';h+='</body></html>';}"
+                      + "else h='<!DOCTYPE html>'+document.documentElement.outerHTML;AplikasiHP.cetakHtml(h);};"
+                      + "}catch(e){}})();";
+
+              private WebView web;
+              private FrameLayout akar;
+              private View pembuka;
+              private boolean pembukaTutup = false;
+              private long pembukaMulai = 0;
+              private View dialogAktif;
+              private ValueCallback<Uri[]> pilihFile;
+              private Uri fotoKamera;
+              private long kembaliTerakhir = 0;
+              private WebView webCetak;
+
+              @Override
+              protected void onCreate(Bundle simpanan) {
+                  super.onCreate(simpanan);
+                  getWindow().setStatusBarColor(Color.parseColor(WARNA_GELAP));
+                  getWindow().setNavigationBarColor(Color.parseColor(WARNA_GELAP));
+
+                  web = new WebView(this);
+                  web.setBackgroundColor(Color.parseColor(WARNA_LATAR));
+                  akar = new FrameLayout(this);
+                  akar.setBackgroundColor(Color.parseColor(WARNA_GELAP));
+                  akar.addView(web, new FrameLayout.LayoutParams(-1, -1));
+                  pembuka = buatPembuka();
+                  akar.addView(pembuka, new FrameLayout.LayoutParams(-1, -1));
+                  pembukaMulai = System.currentTimeMillis();
+                  web.setInitialScale(0);
+                  web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
+                  setContentView(akar);
+                  web.postDelayed(new Runnable() { public void run() { tutupPembuka(); } }, 15000);   // pengaman
+
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setDatabaseEnabled(true);
+                  s.setUseWideViewPort(false);        // lebar halaman = lebar layar HP (tidak perlu dicubit)
+                  s.setLoadWithOverviewMode(false);
+                  s.setSupportZoom(false);
+                  s.setBuiltInZoomControls(false);
+                  s.setDisplayZoomControls(false);
+                  s.setTextZoom(100);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setCacheMode(WebSettings.LOAD_DEFAULT);
+                  s.setSupportMultipleWindows(false);
+                  s.setJavaScriptCanOpenWindowsAutomatically(false);
+                  s.setUserAgentString(s.getUserAgentString().replace("; wv", "") + " ReturAfkirApp/" + BuildConfig.VERSION_NAME);
+
+                  CookieManager cm = CookieManager.getInstance();
+                  cm.setAcceptCookie(true);
+                  cm.setAcceptThirdPartyCookies(web, true);
+
+                  web.addJavascriptInterface(new Jembatan(), "AplikasiHP");
+                  try {
+                      if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                          Set<String> asal = new HashSet<String>();
+                          asal.add("*");
+                          WebViewCompat.addDocumentStartJavaScript(web, JS_JEMBATAN, asal);
+                      }
+                  } catch (Exception e) { }
+
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          if (!r.isForMainFrame()) return false;
+                          Uri u = r.getUrl();
+                          String sk = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+                          if (sk.equals("http") || sk.equals("https")) {
+                              String h = u.getHost() == null ? "" : u.getHost().toLowerCase();
+                              if (h.endsWith("google.com") || h.endsWith("googleusercontent.com") || h.endsWith("gstatic.com")) return false;
+                          }
+                          if (sk.equals("data") || sk.equals("blob") || sk.equals("about") || sk.equals("javascript")) return false;
+                          bukaLuar(u);
+                          return true;
+                      }
+
+                      @Override
+                      public void onPageCommitVisible(WebView v, String url) {
+                          v.evaluateJavascript(JS_PENUH, null);
+                      }
+
+                      @Override
+                      public void onPageFinished(final WebView v, String url) {
+                          v.evaluateJavascript(JS_PENUH, null);
+                          v.postDelayed(new Runnable() { public void run() { v.evaluateJavascript(JS_PENUH, null); } }, 600);
+                          v.postDelayed(new Runnable() { public void run() { v.evaluateJavascript(JS_PENUH, null); } }, 2000);
+                          // isi web (bingkai Google) biasanya tampil ±2 detik setelah halaman luar selesai
+                          v.postDelayed(new Runnable() { public void run() { tutupPembuka(); } }, 2500);
+                      }
+
+                      @Override
+                      public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                          if (r.isForMainFrame()) { halamanGagal(); tutupPembuka(); }
+                      }
+                  });
+
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                          if (pilihFile != null) pilihFile.onReceiveValue(null);
+                          pilihFile = cb;
+                          fotoKamera = null;
+                          try {
+                              Intent i = p.createIntent();
+                              if (p.isCaptureEnabled() && Build.VERSION.SDK_INT >= 29) {   // tombol 📷 Kamera di form → langsung kamera
+                                  ContentValues cv = new ContentValues();
+                                  cv.put(MediaStore.MediaColumns.DISPLAY_NAME, "retur_" + System.currentTimeMillis() + ".jpg");
+                                  cv.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+                                  cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Retur Afkir Cutting");
+                                  fotoKamera = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                                  if (fotoKamera != null) {
+                                      i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                                      i.putExtra(MediaStore.EXTRA_OUTPUT, fotoKamera);
+                                      i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                  }
+                              }
+                              startActivityForResult(i, REQ_FILE);
+                          } catch (Exception e) {
+                              try { startActivityForResult(p.createIntent(), REQ_FILE); fotoKamera = null; }
+                              catch (Exception e2) { pilihFile = null; return false; }
+                          }
+                          return true;
+                      }
+                  });
+
+                  web.setDownloadListener(new DownloadListener() {
+                      @Override
+                      public void onDownloadStart(String url, String ua, String cd, String mime, long panjang) {
+                          if (url.startsWith("data:")) simpanData(url, URLUtil.guessFileName(url, cd, mime), false);
+                          else if (url.startsWith("http")) bukaLuar(Uri.parse(url));
+                          else pesan("Unduhan ini tidak bisa dari aplikasi. Buka web di Chrome untuk mengunduh.");
+                      }
+                  });
+
+                  if (URL_WEB == null || URL_WEB.isEmpty()) {
+                      web.loadDataWithBaseURL(null, "<h3 style='font-family:sans-serif;padding:20px'>Link web belum diisi saat membuat APK.</h3>", "text/html", "utf-8", null);
+                  } else {
+                      web.loadUrl(URL_WEB);
+                  }
+                  // cek versi aplikasi baru di GitHub (diam-diam; hanya muncul kalau memang ada versi baru)
+                  web.postDelayed(new Runnable() { public void run() { cekUpdate(false); } }, 4000);
+              }
+
+              private int dp(float v) {
+                  return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+              }
+
+              /* =====================================================================
+               *  LAYAR PEMBUKA: tulisan elegan "Retur Afkir / CUTTING"
+               * ===================================================================== */
+              private View buatPembuka() {
+                  FrameLayout f = new FrameLayout(this);
+                  GradientDrawable latar = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                          new int[]{Color.parseColor(WARNA_UTAMA), Color.parseColor(WARNA_GELAP)});
+                  f.setBackground(latar);
+                  f.setClickable(true);
+
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  l.setGravity(Gravity.CENTER);
+
+                  String nama = getString(R.string.app_name).trim();
+                  String atas = nama, bawah = "";
+                  int sp = nama.lastIndexOf(' ');
+                  if (nama.toLowerCase().endsWith(" cutting") && sp > 0) { atas = nama.substring(0, sp); bawah = nama.substring(sp + 1); }
+
+                  View garis1 = new View(this);
+                  garis1.setBackgroundColor(Color.parseColor(WARNA_EMAS));
+                  LinearLayout.LayoutParams pg1 = new LinearLayout.LayoutParams(dp(36), dp(1));
+                  pg1.bottomMargin = dp(18);
+                  l.addView(garis1, pg1);
+
+                  TextView judul = new TextView(this);
+                  judul.setText(atas);
+                  judul.setTextColor(Color.WHITE);
+                  judul.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+                  judul.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34);
+                  judul.setLetterSpacing(0.02f);
+                  judul.setGravity(Gravity.CENTER);
+                  l.addView(judul, new LinearLayout.LayoutParams(-2, -2));
+
+                  if (!bawah.isEmpty()) {
+                      TextView sub = new TextView(this);
+                      sub.setText(bawah.toUpperCase());
+                      sub.setTextColor(Color.parseColor(WARNA_EMAS));
+                      sub.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+                      sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                      sub.setLetterSpacing(0.6f);
+                      LinearLayout.LayoutParams ps = new LinearLayout.LayoutParams(-2, -2);
+                      ps.topMargin = dp(8);
+                      l.addView(sub, ps);
+                  }
+
+                  View garis2 = new View(this);
+                  garis2.setBackgroundColor(Color.parseColor(WARNA_EMAS));
+                  LinearLayout.LayoutParams pg2 = new LinearLayout.LayoutParams(dp(36), dp(1));
+                  pg2.topMargin = dp(18);
+                  l.addView(garis2, pg2);
+
+                  LinearLayout titik = new LinearLayout(this);
+                  titik.setOrientation(LinearLayout.HORIZONTAL);
+                  LinearLayout.LayoutParams pt = new LinearLayout.LayoutParams(-2, -2);
+                  pt.topMargin = dp(34);
+                  l.addView(titik, pt);
+                  for (int i = 0; i < 3; i++) {
+                      View d = new View(this);
+                      GradientDrawable bulat = new GradientDrawable();
+                      bulat.setShape(GradientDrawable.OVAL);
+                      bulat.setColor(Color.parseColor(WARNA_EMAS));
+                      d.setBackground(bulat);
+                      LinearLayout.LayoutParams pd = new LinearLayout.LayoutParams(dp(5), dp(5));
+                      pd.leftMargin = dp(4);
+                      pd.rightMargin = dp(4);
+                      titik.addView(d, pd);
+                      ObjectAnimator a = ObjectAnimator.ofFloat(d, "alpha", 0.2f, 1f, 0.2f);
+                      a.setDuration(1200);
+                      a.setStartDelay(i * 160L);
+                      a.setRepeatCount(ValueAnimator.INFINITE);
+                      a.start();
+                  }
+                  f.addView(l, new FrameLayout.LayoutParams(-1, -1));
+
+                  TextView kaki = new TextView(this);
+                  kaki.setText("v" + BuildConfig.VERSION_NAME);
+                  kaki.setTextColor(Color.parseColor("#7F93A8"));
+                  kaki.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                  kaki.setLetterSpacing(0.15f);
+                  FrameLayout.LayoutParams pk = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                  pk.bottomMargin = dp(28);
+                  f.addView(kaki, pk);
+
+                  // muncul perlahan
+                  l.setAlpha(0f);
+                  l.setTranslationY(dp(10));
+                  l.animate().alpha(1f).translationY(0).setDuration(700).setStartDelay(120).start();
+                  return f;
+              }
+
+              private void tutupPembuka() {
+                  if (pembukaTutup || pembuka == null) return;
+                  long sisa = 1400 - (System.currentTimeMillis() - pembukaMulai);   // tampil minimal 1,4 detik supaya tidak berkedip
+                  if (sisa > 0) { pembuka.postDelayed(new Runnable() { public void run() { tutupPembuka(); } }, sisa); return; }
+                  pembukaTutup = true;
+                  pembuka.animate().alpha(0f).setDuration(350).withEndAction(new Runnable() {
+                      public void run() { pembuka.setVisibility(View.GONE); }
+                  }).start();
+              }
+
+              /* =====================================================================
+               *  DIALOG BUATAN SENDIRI (bukan pop-up bawaan)
+               * ===================================================================== */
+              private TextView tombol(String teks, boolean utama) {
+                  TextView b = new TextView(this);
+                  b.setText(teks);
+                  b.setGravity(Gravity.CENTER);
+                  b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+                  b.setTypeface(Typeface.DEFAULT_BOLD);
+                  b.setTextColor(utama ? Color.WHITE : Color.parseColor("#1F2328"));
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(Color.parseColor(utama ? WARNA_UTAMA : "#EEF0F2"));
+                  g.setCornerRadius(dp(12));
+                  b.setBackground(g);
+                  b.setPadding(dp(12), dp(14), dp(12), dp(14));
+                  return b;
+              }
+
+              /** kartu di tengah layar dengan latar gelap; ya/tidak boleh null */
+              private void dialog(String ikon, String judul, String isi, String teksYa, final Runnable ya, String teksTidak, final Runnable tidak) {
+                  tutupDialog();
+                  final FrameLayout layar = new FrameLayout(this);
+                  layar.setBackgroundColor(Color.parseColor("#88000000"));
+                  layar.setClickable(true);
+                  LinearLayout k = new LinearLayout(this);
+                  k.setOrientation(LinearLayout.VERTICAL);
+                  k.setGravity(Gravity.CENTER_HORIZONTAL);
+                  k.setPadding(dp(22), dp(22), dp(22), dp(18));
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(Color.WHITE);
+                  g.setCornerRadius(dp(18));
+                  k.setBackground(g);
+
+                  if (ikon != null) {
+                      TextView ik = new TextView(this);
+                      ik.setText(ikon);
+                      ik.setTextSize(TypedValue.COMPLEX_UNIT_SP, 38);
+                      k.addView(ik, new LinearLayout.LayoutParams(-2, -2));
+                  }
+                  TextView j = new TextView(this);
+                  j.setText(judul);
+                  j.setTextColor(Color.parseColor("#1F2328"));
+                  j.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+                  j.setTypeface(Typeface.DEFAULT_BOLD);
+                  j.setGravity(Gravity.CENTER);
+                  LinearLayout.LayoutParams pj = new LinearLayout.LayoutParams(-2, -2);
+                  pj.topMargin = dp(6);
+                  k.addView(j, pj);
+                  TextView t = new TextView(this);
+                  t.setText(isi);
+                  t.setTextColor(Color.parseColor("#374151"));
+                  t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                  t.setLineSpacing(0, 1.25f);
+                  t.setGravity(Gravity.CENTER);
+                  LinearLayout.LayoutParams pt = new LinearLayout.LayoutParams(-1, -2);
+                  pt.topMargin = dp(8);
+                  pt.bottomMargin = dp(16);
+                  k.addView(t, pt);
+
+                  if (teksYa != null) {
+                      TextView by = tombol(teksYa, true);
+                      by.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { tutupDialog(); if (ya != null) ya.run(); } });
+                      k.addView(by, new LinearLayout.LayoutParams(-1, -2));
+                  }
+                  if (teksTidak != null) {
+                      TextView bt = tombol(teksTidak, false);
+                      bt.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { tutupDialog(); if (tidak != null) tidak.run(); } });
+                      LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(-1, -2);
+                      pb.topMargin = dp(8);
+                      k.addView(bt, pb);
+                  }
+                  FrameLayout.LayoutParams pk = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+                  pk.leftMargin = dp(24);
+                  pk.rightMargin = dp(24);
+                  layar.addView(k, pk);
+                  layar.setAlpha(0f);
+                  akar.addView(layar, new FrameLayout.LayoutParams(-1, -1));
+                  layar.animate().alpha(1f).setDuration(180).start();
+                  dialogAktif = layar;
+              }
+
+              private void tutupDialog() {
+                  if (dialogAktif != null) {
+                      akar.removeView(dialogAktif);
+                      dialogAktif = null;
+                  }
+              }
+
+              /** kotak kemajuan unduhan: kembalikan [ProgressBar, TextView] */
+              private Object[] dialogUnduh() {
+                  tutupDialog();
+                  FrameLayout layar = new FrameLayout(this);
+                  layar.setBackgroundColor(Color.parseColor("#88000000"));
+                  layar.setClickable(true);
+                  LinearLayout k = new LinearLayout(this);
+                  k.setOrientation(LinearLayout.VERTICAL);
+                  k.setPadding(dp(22), dp(22), dp(22), dp(22));
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(Color.WHITE);
+                  g.setCornerRadius(dp(18));
+                  k.setBackground(g);
+                  TextView j = new TextView(this);
+                  j.setText("Mengunduh versi baru…");
+                  j.setTextColor(Color.parseColor("#1F2328"));
+                  j.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+                  j.setTypeface(Typeface.DEFAULT_BOLD);
+                  k.addView(j, new LinearLayout.LayoutParams(-2, -2));
+                  ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                  pb.setMax(100);
+                  pb.setIndeterminate(true);
+                  LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, dp(10));
+                  pp.topMargin = dp(16);
+                  k.addView(pb, pp);
+                  TextView t = new TextView(this);
+                  t.setText("Menyiapkan…");
+                  t.setTextColor(Color.parseColor("#374151"));
+                  t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                  LinearLayout.LayoutParams pt = new LinearLayout.LayoutParams(-2, -2);
+                  pt.topMargin = dp(10);
+                  k.addView(t, pt);
+                  FrameLayout.LayoutParams pk = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+                  pk.leftMargin = dp(24);
+                  pk.rightMargin = dp(24);
+                  layar.addView(k, pk);
+                  akar.addView(layar, new FrameLayout.LayoutParams(-1, -1));
+                  dialogAktif = layar;
+                  return new Object[]{pb, t};
+              }
+
+              private void bukaLuar(Uri u) {
+                  try {
+                      startActivity(new Intent(Intent.ACTION_VIEW, u));
+                  } catch (Exception e) {
+                      pesan("Tidak ada aplikasi untuk membuka link ini.");
+                  }
+              }
+
+              private void pesan(String t) {
+                  Toast.makeText(this, t, Toast.LENGTH_LONG).show();
+              }
+
+              private void halamanGagal() {
+                  String html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
+                          + "<body style='font-family:sans-serif;background:" + WARNA_LATAR + ";color:#1F2328;text-align:center;padding:60px 24px'>"
+                          + "<div style='font-size:54px'>📶</div><h2>Tidak tersambung</h2>"
+                          + "<p style='color:#555'>Periksa sinyal / data internet HP, lalu coba lagi.</p>"
+                          + "<button onclick='AplikasiHP.ulang()' style='margin-top:18px;font-size:17px;padding:13px 28px;border:0;border-radius:12px;background:" + WARNA_UTAMA + ";color:#fff'>⟳ Coba lagi</button>"
+                          + "<p style='margin-top:28px'><a href='#' onclick='AplikasiHP.cekUpdate();return false' style='color:" + WARNA_UTAMA + "'>🔄 Cek update aplikasi</a></p>"
+                          + "</body></html>";
+                  web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+              }
+
+              /* =====================================================================
+               *  SIMPAN / BAGIKAN / CETAK
+               * ===================================================================== */
+              private Uri tulisFile(String dataUrl, String nama) throws Exception {
+                  int koma = dataUrl.indexOf(',');
+                  String kepala = dataUrl.substring(5, koma);
+                  String mime = kepala.split(";")[0];
+                  if (mime.isEmpty()) mime = "application/octet-stream";
+                  byte[] isi = kepala.contains("base64")
+                          ? Base64.decode(dataUrl.substring(koma + 1), Base64.DEFAULT)
+                          : Uri.decode(dataUrl.substring(koma + 1)).getBytes("UTF-8");
+                  if (nama == null || nama.trim().isEmpty()) nama = "retur_" + System.currentTimeMillis();
+                  nama = nama.replaceAll("[\\\\/:*?\"<>|]+", "_");
+                  boolean gambar = mime.startsWith("image/");
+                  ContentValues cv = new ContentValues();
+                  cv.put(MediaStore.MediaColumns.DISPLAY_NAME, nama);
+                  cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                  cv.put(MediaStore.MediaColumns.RELATIVE_PATH, (gambar ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_DOWNLOADS) + "/Retur Afkir Cutting");
+                  ContentResolver cr = getContentResolver();
+                  Uri tujuan = cr.insert(gambar ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI : MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                  if (tujuan == null) throw new Exception("tidak bisa membuat file");
+                  OutputStream os = cr.openOutputStream(tujuan);
+                  if (os == null) throw new Exception("tidak bisa menulis file");
+                  os.write(isi);
+                  os.close();
+                  return tujuan;
+              }
+
+              private String mimeDari(String dataUrl) {
+                  int t = dataUrl.indexOf(';'), k = dataUrl.indexOf(',');
+                  int akhir = t > 0 && t < k ? t : k;
+                  return akhir > 5 ? dataUrl.substring(5, akhir) : "*/*";
+              }
+
+              private void simpanData(String dataUrl, String nama, boolean bagikan) {
+                  if (Build.VERSION.SDK_INT < 29) { pesan("Simpan / bagikan file dari aplikasi butuh Android 10 ke atas."); return; }
+                  try {
+                      Uri u = tulisFile(dataUrl, nama);
+                      String mime = mimeDari(dataUrl);
+                      if (bagikan) {
+                          Intent kirim = new Intent(Intent.ACTION_SEND);
+                          kirim.setType(mime);
+                          kirim.putExtra(Intent.EXTRA_STREAM, u);
+                          kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                          startActivity(Intent.createChooser(kirim, "Bagikan ke…"));
+                      } else {
+                          pesan("✅ Tersimpan di " + (mime.startsWith("image/") ? "Galeri › Pictures" : "Download") + " › Retur Afkir Cutting");
+                      }
+                  } catch (Exception e) {
+                      pesan("Gagal menyimpan: " + e.getMessage());
+                  }
+              }
+
+              /** json: [[dataUrl, nama], ...] → satu menu bagikan berisi semua file (WhatsApp, dll.) */
+              private void bagiBanyak(String json) {
+                  if (Build.VERSION.SDK_INT < 29) { pesan("Bagikan file dari aplikasi butuh Android 10 ke atas."); return; }
+                  try {
+                      JSONArray a = new JSONArray(json);
+                      ArrayList<Uri> uris = new ArrayList<Uri>();
+                      String mime = null;
+                      for (int i = 0; i < a.length(); i++) {
+                          JSONArray x = a.getJSONArray(i);
+                          String d = x.getString(0);
+                          uris.add(tulisFile(d, x.optString(1)));
+                          String m = mimeDari(d);
+                          mime = mime == null || mime.equals(m) ? m : (mime.split("/")[0].equals(m.split("/")[0]) ? mime.split("/")[0] + "/*" : "*/*");
+                      }
+                      if (uris.isEmpty()) return;
+                      Intent kirim;
+                      if (uris.size() == 1) {
+                          kirim = new Intent(Intent.ACTION_SEND);
+                          kirim.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                      } else {
+                          kirim = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                          kirim.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                      }
+                      kirim.setType(mime == null ? "*/*" : mime);
+                      kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                      startActivity(Intent.createChooser(kirim, "Kirim ke…"));
+                  } catch (Exception e) {
+                      pesan("Gagal membagikan: " + e.getMessage());
+                  }
+              }
+
+              private void bagiTeks(String t) {
+                  Intent kirim = new Intent(Intent.ACTION_SEND);
+                  kirim.setType("text/plain");
+                  kirim.putExtra(Intent.EXTRA_TEXT, t);
+                  try { startActivity(Intent.createChooser(kirim, "Kirim ke…")); } catch (Exception e) { pesan("Tidak ada aplikasi untuk berbagi."); }
+              }
+
+              /** cetak: halaman (HTML) dimuat di WebView tersembunyi lalu dikirim ke layanan cetak Android (printer / Simpan sebagai PDF) */
+              private void cetakHtml(String html) {
+                  try {
+                      webCetak = new WebView(this);
+                      webCetak.getSettings().setJavaScriptEnabled(false);
+                      webCetak.setWebViewClient(new WebViewClient() {
+                          @Override
+                          public void onPageFinished(WebView v, String url) {
+                              try {
+                                  PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+                                  String nama = getString(R.string.app_name) + " " + System.currentTimeMillis();
+                                  PrintDocumentAdapter ad = v.createPrintDocumentAdapter(nama);
+                                  PrintAttributes at = new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4.asLandscape()).build();
+                                  pm.print(nama, ad, at);
+                              } catch (Exception e) { pesan("Gagal mencetak: " + e.getMessage()); }
+                          }
+                      });
+                      webCetak.loadDataWithBaseURL("https://script.google.com/", html, "text/html", "utf-8", null);
+                  } catch (Exception e) {
+                      pesan("Gagal mencetak: " + e.getMessage());
+                  }
+              }
+
+              /* =====================================================================
+               *  CEK UPDATE APLIKASI (GitHub Releases repo publik)
+               *  Otomatis saat aplikasi dibuka (paling sering tiap 1 jam). Versi baru → tawaran "Perbarui"
+               *  → unduh → layar pasang Android (cukup tekan Perbarui). Data & login tidak hilang.
+               * ===================================================================== */
+              private SharedPreferences pref() { return getSharedPreferences("aplikasi", MODE_PRIVATE); }
+
+              private void cekUpdate(final boolean paksa) {
+                  final String repo = BuildConfig.GH_REPO, awalan = BuildConfig.APK_AWALAN;
+                  if (repo == null || repo.isEmpty()) return;
+                  long kini = System.currentTimeMillis();
+                  if (!paksa && kini - pref().getLong("cekTerakhir", 0) < 3600L * 1000) return;
+                  pref().edit().putLong("cekTerakhir", kini).apply();
+                  if (paksa) pesan("Memeriksa versi terbaru…");
+                  new Thread(new Runnable() {
+                      public void run() {
+                          try {
+                              HttpURLConnection c = (HttpURLConnection) new URL("https://api.github.com/repos/" + repo + "/releases?per_page=40").openConnection();
+                              c.setConnectTimeout(10000);
+                              c.setReadTimeout(15000);
+                              c.setRequestProperty("Accept", "application/vnd.github+json");
+                              if (c.getResponseCode() != 200) { if (paksa) kabar("Belum bisa memeriksa update (kode " + c.getResponseCode() + "). Coba lagi nanti."); return; }
+                              BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+                              StringBuilder sb = new StringBuilder();
+                              String baris;
+                              while ((baris = br.readLine()) != null) sb.append(baris);
+                              br.close();
+                              JSONArray rel = new JSONArray(sb.toString());
+                              int terbaik = 0;
+                              String unduh = null, catatan = "";
+                              for (int i = 0; i < rel.length(); i++) {
+                                  JSONObject r = rel.getJSONObject(i);
+                                  if (r.optBoolean("draft") || r.optBoolean("prerelease")) continue;
+                                  JSONArray as = r.optJSONArray("assets");
+                                  if (as == null) continue;
+                                  for (int j = 0; j < as.length(); j++) {
+                                      JSONObject a = as.getJSONObject(j);
+                                      String nm = a.optString("name");
+                                      if (!nm.startsWith(awalan) || !nm.endsWith(".apk")) continue;
+                                      String angka = nm.substring(awalan.length(), nm.length() - 4);
+                                      if (!angka.matches("\\d{1,6}")) continue;
+                                      int v = Integer.parseInt(angka);
+                                      if (v > terbaik) { terbaik = v; unduh = a.optString("browser_download_url"); catatan = r.optString("body", ""); }
+                                  }
+                              }
+                              final int versiBaru = terbaik;
+                              final String link = unduh;
+                              final String isiCatatan = catatan;
+                              if (link == null || versiBaru <= BuildConfig.VERSION_CODE) {
+                                  if (paksa) kabar("✅ Aplikasi sudah versi terbaru (versi " + BuildConfig.VERSION_CODE + ").");
+                                  return;
+                              }
+                              if (!paksa && pref().getInt("tunda", 0) == versiBaru && System.currentTimeMillis() < pref().getLong("tundaSampai", 0)) return;
+                              new Handler(Looper.getMainLooper()).post(new Runnable() { public void run() { tawarkanUpdate(versiBaru, link, isiCatatan); } });
+                          } catch (Exception e) {
+                              if (paksa) kabar("Gagal memeriksa update. Periksa sinyal lalu coba lagi.");
+                          }
+                      }
+                  }).start();
+              }
+
+              private void kabar(final String t) {
+                  new Handler(Looper.getMainLooper()).post(new Runnable() { public void run() { pesan(t); } });
+              }
+
+              private void tawarkanUpdate(final int versiBaru, final String link, String catatan) {
+                  if (isFinishing()) return;
+                  String isi = "Versi " + versiBaru + " sudah tersedia (sekarang versi " + BuildConfig.VERSION_CODE + ").";
+                  String c = catatan == null ? "" : catatan.replaceAll("[\\r\\n]+", " ").trim();
+                  if (!c.isEmpty() && c.length() < 220 && !c.startsWith("Unduh ")) isi += "\n\nYang baru: " + c;
+                  isi += "\n\nTekan Perbarui, tunggu unduhan selesai, lalu tekan Perbarui / Instal. Data dan login tidak hilang.";
+                  dialog("🆕", "Ada versi baru aplikasi", isi,
+                          "Perbarui sekarang", new Runnable() { public void run() { unduhUpdate(versiBaru, link); } },
+                          "Nanti saja", new Runnable() {
+                              public void run() {
+                                  pref().edit().putInt("tunda", versiBaru).putLong("tundaSampai", System.currentTimeMillis() + 24L * 3600 * 1000).apply();
+                              }
+                          });
+              }
+
+              private void unduhUpdate(final int versiBaru, final String link) {
+                  if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                      dialog("🔐", "Izinkan pemasangan", "Supaya bisa memperbarui sendiri, aktifkan \"Izinkan dari sumber ini\" untuk aplikasi ini, lalu kembali ke sini.",
+                              "Buka pengaturan", new Runnable() {
+                                  public void run() {
+                                      pref().edit().putInt("lanjutUnduh", versiBaru).putString("lanjutLink", link).apply();
+                                      try { startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); } catch (Exception e) { }
+                                  }
+                              }, "Batal", null);
+                      return;
+                  }
+                  try {
+                      final DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                      String nama = BuildConfig.APK_AWALAN + versiBaru + ".apk";
+                      DownloadManager.Request rq = new DownloadManager.Request(Uri.parse(link));
+                      rq.setTitle(nama);
+                      rq.setDescription("Mengunduh versi baru…");
+                      rq.setMimeType("application/vnd.android.package-archive");
+                      rq.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                      rq.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, nama + "." + System.currentTimeMillis());
+                      final long id = dm.enqueue(rq);
+                      final Object[] ui = dialogUnduh();
+                      final ProgressBar pb = (ProgressBar) ui[0];
+                      final TextView tx = (TextView) ui[1];
+                      final Handler h = new Handler(Looper.getMainLooper());
+                      h.postDelayed(new Runnable() {
+                          int putaran = 0;
+                          public void run() {
+                              Cursor c = dm.query(new DownloadManager.Query().setFilterById(id));
+                              int st = -1;
+                              long dapat = 0, total = 0;
+                              if (c != null) {
+                                  if (c.moveToFirst()) {
+                                      st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                                      dapat = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+                                      total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+                                  }
+                                  c.close();
+                              }
+                              if (total > 0) {
+                                  int persen = (int) (dapat * 100 / total);
+                                  pb.setIndeterminate(false);
+                                  pb.setProgress(persen);
+                                  tx.setText(persen + "% · " + (dapat / 1024) + " / " + (total / 1024) + " KB");
+                              }
+                              if (st == DownloadManager.STATUS_SUCCESSFUL) {
+                                  tutupDialog();
+                                  Uri u = dm.getUriForDownloadedFile(id);
+                                  if (u == null) { pesan("File unduhan tidak ditemukan."); return; }
+                                  Intent pasang = new Intent(Intent.ACTION_VIEW);
+                                  pasang.setDataAndType(u, "application/vnd.android.package-archive");
+                                  pasang.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  try { startActivity(pasang); } catch (Exception e) { pesan("Tidak bisa membuka layar pasang: " + e.getMessage()); }
+                                  return;
+                              }
+                              if (st == DownloadManager.STATUS_FAILED) {
+                                  tutupDialog();
+                                  dialog("⚠️", "Unduhan gagal", "Periksa sinyal internet, lalu coba lagi.", "Coba lagi", new Runnable() { public void run() { unduhUpdate(versiBaru, link); } }, "Tutup", null);
+                                  return;
+                              }
+                              if (++putaran < 1200) h.postDelayed(this, 500);   // tunggu maks 10 menit
+                              else tutupDialog();
+                          }
+                      }, 500);
+                  } catch (Exception e) {
+                      tutupDialog();
+                      pesan("Gagal mengunduh: " + e.getMessage());
+                  }
+              }
+
+              /** dipanggil dari web (window.AplikasiHP) */
+              public class Jembatan {
+                  @JavascriptInterface
+                  public void simpan(final String dataUrl, final String nama) {
+                      runOnUiThread(new Runnable() { public void run() { simpanData(dataUrl, nama, false); } });
+                  }
+
+                  @JavascriptInterface
+                  public void bagi(final String dataUrl, final String nama) {
+                      runOnUiThread(new Runnable() { public void run() { simpanData(dataUrl, nama, true); } });
+                  }
+
+                  @JavascriptInterface
+                  public void bagiBanyak(final String json) {
+                      runOnUiThread(new Runnable() { public void run() { MainActivity.this.bagiBanyak(json); } });
+                  }
+
+                  @JavascriptInterface
+                  public void bagiTeks(final String t) {
+                      runOnUiThread(new Runnable() { public void run() { MainActivity.this.bagiTeks(t); } });
+                  }
+
+                  @JavascriptInterface
+                  public void cetakHtml(final String html) {
+                      runOnUiThread(new Runnable() { public void run() { MainActivity.this.cetakHtml(html); } });
+                  }
+
+                  @JavascriptInterface
+                  public void ulang() {
+                      runOnUiThread(new Runnable() { public void run() { web.loadUrl(URL_WEB); } });
+                  }
+
+                  @JavascriptInterface
+                  public void siap() {
+                      runOnUiThread(new Runnable() { public void run() { tutupPembuka(); } });
+                  }
+
+                  @JavascriptInterface
+                  public void cekUpdate() {
+                      runOnUiThread(new Runnable() { public void run() { MainActivity.this.cekUpdate(true); } });
+                  }
+
+                  @JavascriptInterface
+                  public String versi() {
+                      return BuildConfig.VERSION_NAME;
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int req, int hasil, Intent data) {
+                  super.onActivityResult(req, hasil, data);
+                  if (req == REQ_FILE && pilihFile != null) {
+                      Uri[] h;
+                      if (fotoKamera != null) {
+                          if (hasil == RESULT_OK) h = new Uri[]{fotoKamera};
+                          else { try { getContentResolver().delete(fotoKamera, null, null); } catch (Exception e) { } h = null; }
+                      } else {
+                          h = WebChromeClient.FileChooserParams.parseResult(hasil, data);
+                      }
+                      pilihFile.onReceiveValue(h);
+                      pilihFile = null;
+                      fotoKamera = null;
+                  }
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (dialogAktif != null) { tutupDialog(); return; }
+                  if (web.canGoBack()) {
+                      web.goBack();
+                      return;
+                  }
+                  long kini = System.currentTimeMillis();
+                  if (kini - kembaliTerakhir < 2000) {
+                      super.onBackPressed();
+                      return;
+                  }
+                  kembaliTerakhir = kini;
+                  Toast.makeText(this, "Tekan kembali sekali lagi untuk keluar", Toast.LENGTH_SHORT).show();
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  web.onPause();
+                  CookieManager.getInstance().flush();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  web.onResume();
+                  // kembali dari pengaturan "izinkan pasang" → lanjutkan unduhan
+                  int lanjut = pref().getInt("lanjutUnduh", 0);
+                  String link = pref().getString("lanjutLink", null);
+                  if (lanjut > 0 && link != null && (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls())) {
+                      pref().edit().remove("lanjutUnduh").remove("lanjutLink").apply();
+                      unduhUpdate(lanjut, link);
+                  } else {
+                      cekUpdate(false);
+                  }
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (web != null) web.destroy();
+                  super.onDestroy();
+              }
+          }
+          BERKAS_AKHIR
+          echo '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' | base64 -d > app/kunci.jks
+
+      - name: Bangun APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Siapkan file APK
+        run: cp app/build/outputs/apk/release/app-release.apk "$(echo "$NAMA_APP" | tr -cd 'A-Za-z0-9')-v${VERSI}.apk"
+
+      - name: Simpan APK (cadangan, di halaman run ini bagian Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: APK-v${{ github.event.inputs.versi }}
+          path: '*-v*.apk'
+
+      - name: Terbitkan APK di Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          NAMA_FILE="$(echo "$NAMA_APP" | tr -cd 'A-Za-z0-9')-v${VERSI}.apk"
+          gh release create "v${VERSI}-${GITHUB_RUN_NUMBER}" "$NAMA_FILE" --title "${NAMA_APP} versi ${VERSI}" --notes "Unduh ${NAMA_FILE} di bawah ini dari HP, lalu pasang. Yang sudah memasang: buka aplikasinya, nanti muncul tawaran Perbarui."
