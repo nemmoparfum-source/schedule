@@ -343,7 +343,7 @@ jobs:
                       public void onDownloadStart(String url, String ua, String cd, String mime, long panjang) {
                           if (url.startsWith("data:")) simpanData(url, URLUtil.guessFileName(url, cd, mime), false);
                           else if (url.startsWith("http")) bukaLuar(Uri.parse(url));
-                          else pesan("Unduhan ini tidak bisa dari aplikasi. Buka web di Chrome untuk mengunduh.");
+                          else pesan(t("Unduhan ini tidak bisa dari aplikasi. Buka web di Chrome untuk mengunduh.", "This download is not possible in the app. Open the web in Chrome to download.", "应用内无法下载此文件，请在Chrome中打开网页下载。"));
                       }
                   });
 
@@ -421,7 +421,7 @@ jobs:
                   try {
                       startActivity(new Intent(Intent.ACTION_VIEW, u));
                   } catch (Exception e) {
-                      pesan("Tidak ada aplikasi untuk membuka link ini.");
+                      pesan(t("Tidak ada aplikasi untuk membuka link ini.", "No app can open this link.", "没有可打开此链接的应用。"));
                   }
               }
 
@@ -432,9 +432,9 @@ jobs:
               private void halamanGagal() {
                   String html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
                           + "<body style='font-family:sans-serif;background:#F3F1F8;color:#1B1433;text-align:center;padding:60px 24px'>"
-                          + "<div style='font-size:54px'>📶</div><h2>Tidak tersambung</h2>"
-                          + "<p style='color:#555'>Periksa sinyal / data internet HP, lalu coba lagi.</p>"
-                          + "<button onclick='AplikasiHP.ulang()' style='margin-top:18px;font-size:17px;padding:13px 28px;border:0;border-radius:12px;background:#3D2B73;color:#fff'>⟳ Coba lagi</button>"
+                          + "<div style='font-size:54px'>📶</div><h2>" + t("Tidak tersambung", "Not connected", "未连接") + "</h2>"
+                          + "<p style='color:#555'>" + t("Periksa sinyal / data internet HP, lalu coba lagi.", "Check the phone's signal / mobile data, then try again.", "请检查手机信号/网络后重试。") + "</p>"
+                          + "<button onclick='AplikasiHP.ulang()' style='margin-top:18px;font-size:17px;padding:13px 28px;border:0;border-radius:12px;background:#3D2B73;color:#fff'>⟳ " + t("Coba lagi", "Try again", "重试") + "</button>"
                           + "</body></html>";
                   web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
               }
@@ -442,7 +442,7 @@ jobs:
               /** data:...;base64,xxxx → simpan ke Galeri (gambar) / Download, atau bagikan (WhatsApp, dll.) */
               private void simpanData(String dataUrl, String nama, boolean bagikan) {
                   if (Build.VERSION.SDK_INT < 29) {
-                      pesan("Simpan / bagikan gambar dari aplikasi butuh Android 10 ke atas.");
+                      pesan(t("Simpan / bagikan gambar dari aplikasi butuh Android 10 ke atas.", "Saving / sharing images in the app needs Android 10 or newer.", "在应用中保存/分享图片需要Android 10以上。"));
                       return;
                   }
                   try {
@@ -474,12 +474,12 @@ jobs:
                           kirim.setType(mime);
                           kirim.putExtra(Intent.EXTRA_STREAM, tujuan);
                           kirim.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                          startActivity(Intent.createChooser(kirim, "Bagikan ke…"));
+                          startActivity(Intent.createChooser(kirim, t("Bagikan ke…", "Share to…", "分享到…")));
                       } else {
-                          pesan("✅ Tersimpan di " + (gambar ? "Galeri › Pictures" : "Download") + " › Schedule Cutting");
+                          pesan("✅ " + t("Tersimpan di ", "Saved to ", "已保存到 ") + (gambar ? t("Galeri", "Gallery", "相册") + " › Pictures" : "Download") + " › Schedule Cutting");
                       }
                   } catch (Exception e) {
-                      pesan("Gagal menyimpan: " + e.getMessage());
+                      pesan(t("Gagal menyimpan: ", "Failed to save: ", "保存失败：") + e.getMessage());
                   }
               }
 
@@ -489,6 +489,12 @@ jobs:
               //  Versi lebih tinggi → tawaran "Perbarui" → unduh → layar pasang Android (cukup tekan Perbarui).
               // =====================================================================
               private SharedPreferences pref() { return getSharedPreferences("aplikasi", MODE_PRIVATE); }
+
+              /** teks sesuai bahasa yang dipilih di web (🌐): id = Indonesia (bawaan), en = English, zh = 中文 */
+              private String t(String id, String en, String zh) {
+                  String b = pref().getString("bahasa", "id");
+                  return "en".equals(b) ? en : "zh".equals(b) ? zh : id;
+              }
 
               private void cekUpdate(final boolean paksa) {
                   final String repo = BuildConfig.GH_REPO, awalan = BuildConfig.APK_AWALAN;
@@ -503,7 +509,7 @@ jobs:
                               c.setConnectTimeout(10000);
                               c.setReadTimeout(15000);
                               c.setRequestProperty("Accept", "application/vnd.github+json");
-                              if (c.getResponseCode() != 200) { if (paksa) kabar("Belum bisa memeriksa update (kode " + c.getResponseCode() + "). Coba lagi nanti."); return; }
+                              if (c.getResponseCode() != 200) { if (paksa) kabar(t("Belum bisa memeriksa update (kode ", "Cannot check for updates yet (code ", "暂时无法检查更新（代码 ") + c.getResponseCode() + t("). Coba lagi nanti.", "). Try again later.", "），请稍后再试。")); return; }
                               BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
                               StringBuilder sb = new StringBuilder();
                               String baris;
@@ -530,13 +536,13 @@ jobs:
                               final int versiBaru = terbaik;
                               final String link = unduh;
                               if (link == null || versiBaru <= BuildConfig.VERSION_CODE) {
-                                  if (paksa) kabar("✅ Aplikasi sudah versi terbaru (versi " + BuildConfig.VERSION_CODE + ").");
+                                  if (paksa) kabar("✅ " + t("Aplikasi sudah versi terbaru (versi ", "The app is up to date (version ", "应用已是最新版本（版本 ") + BuildConfig.VERSION_CODE + t(").", ").", "）。"));
                                   return;
                               }
                               if (!paksa && pref().getInt("tunda", 0) == versiBaru && System.currentTimeMillis() < pref().getLong("tundaSampai", 0)) return;
                               new Handler(Looper.getMainLooper()).post(new Runnable() { public void run() { tawarkanUpdate(versiBaru, link); } });
                           } catch (Exception e) {
-                              if (paksa) kabar("Gagal memeriksa update. Periksa sinyal lalu coba lagi.");
+                              if (paksa) kabar(t("Gagal memeriksa update. Periksa sinyal lalu coba lagi.", "Failed to check for updates. Check the signal and try again.", "检查更新失败，请检查信号后重试。"));
                           }
                       }
                   }).start();
@@ -549,13 +555,13 @@ jobs:
               private void tawarkanUpdate(final int versiBaru, final String link) {
                   if (isFinishing()) return;
                   new AlertDialog.Builder(this)
-                          .setTitle("Ada versi baru aplikasi")
-                          .setMessage("Versi " + versiBaru + " sudah tersedia (sekarang versi " + BuildConfig.VERSION_CODE + ").\n\nTekan Perbarui, tunggu unduhan selesai, lalu tekan Perbarui / Instal di layar Android. Data dan login tidak hilang.")
+                          .setTitle(t("Ada versi baru aplikasi", "A new app version is available", "有新版本应用"))
+                          .setMessage(t("Versi ", "Version ", "版本 ") + versiBaru + t(" sudah tersedia (sekarang versi ", " is available (current version ", " 已发布（当前版本 ") + BuildConfig.VERSION_CODE + t(").\n\nTekan Perbarui, tunggu unduhan selesai, lalu tekan Perbarui / Instal di layar Android. Data dan login tidak hilang.", ").\n\nPress Update, wait for the download, then press Update / Install on the Android screen. Data and login are kept.", "）。\n\n按更新，等待下载完成，然后在安卓界面按更新/安装。数据和登录不会丢失。"))
                           .setCancelable(true)
-                          .setPositiveButton("Perbarui", new DialogInterface.OnClickListener() {
+                          .setPositiveButton(t("Perbarui", "Update", "更新"), new DialogInterface.OnClickListener() {
                               public void onClick(DialogInterface d, int w) { unduhUpdate(versiBaru, link); }
                           })
-                          .setNegativeButton("Nanti", new DialogInterface.OnClickListener() {
+                          .setNegativeButton(t("Nanti", "Later", "稍后"), new DialogInterface.OnClickListener() {
                               public void onClick(DialogInterface d, int w) {
                                   pref().edit().putInt("tunda", versiBaru).putLong("tundaSampai", System.currentTimeMillis() + 24L * 3600 * 1000).apply();
                               }
@@ -565,7 +571,7 @@ jobs:
 
               private void unduhUpdate(final int versiBaru, String link) {
                   if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-                      pesan("Izinkan \"Instal aplikasi tidak dikenal\" untuk aplikasi ini, lalu kembali dan tekan Cek update lagi.");
+                      pesan(t("Izinkan \"Instal aplikasi tidak dikenal\" untuk aplikasi ini, lalu kembali dan tekan Cek update lagi.", "Allow \"Install unknown apps\" for this app, then come back and press Check update again.", "请允许此应用\"安装未知应用\"，然后返回再按检查更新。"));
                       try {
                           startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
                       } catch (Exception e) { }
@@ -576,12 +582,12 @@ jobs:
                       String nama = BuildConfig.APK_AWALAN + versiBaru + ".apk";
                       DownloadManager.Request rq = new DownloadManager.Request(Uri.parse(link));
                       rq.setTitle(nama);
-                      rq.setDescription("Mengunduh versi baru…");
+                      rq.setDescription(t("Mengunduh versi baru…", "Downloading new version…", "正在下载新版本…"));
                       rq.setMimeType("application/vnd.android.package-archive");
                       rq.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                       rq.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, nama + "." + System.currentTimeMillis());
                       final long id = dm.enqueue(rq);
-                      pesan("Mengunduh versi " + versiBaru + "… tunggu sebentar.");
+                      pesan(t("Mengunduh versi ", "Downloading version ", "正在下载版本 ") + versiBaru + t("… tunggu sebentar.", "… please wait.", "…请稍候。"));
                       final Handler h = new Handler(Looper.getMainLooper());
                       h.postDelayed(new Runnable() {
                           int putaran = 0;
@@ -594,19 +600,19 @@ jobs:
                               }
                               if (st == DownloadManager.STATUS_SUCCESSFUL) {
                                   Uri u = dm.getUriForDownloadedFile(id);
-                                  if (u == null) { pesan("File unduhan tidak ditemukan."); return; }
+                                  if (u == null) { pesan(t("File unduhan tidak ditemukan.", "Downloaded file not found.", "找不到下载的文件。")); return; }
                                   Intent pasang = new Intent(Intent.ACTION_VIEW);
                                   pasang.setDataAndType(u, "application/vnd.android.package-archive");
                                   pasang.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                                  try { startActivity(pasang); } catch (Exception e) { pesan("Tidak bisa membuka layar pasang: " + e.getMessage()); }
+                                  try { startActivity(pasang); } catch (Exception e) { pesan(t("Tidak bisa membuka layar pasang: ", "Cannot open the installer: ", "无法打开安装界面：") + e.getMessage()); }
                                   return;
                               }
-                              if (st == DownloadManager.STATUS_FAILED) { pesan("Unduhan gagal. Periksa sinyal lalu tekan Cek update lagi."); return; }
+                              if (st == DownloadManager.STATUS_FAILED) { pesan(t("Unduhan gagal. Periksa sinyal lalu tekan Cek update lagi.", "Download failed. Check the signal and press Check update again.", "下载失败，请检查信号后再按检查更新。")); return; }
                               if (++putaran < 600) h.postDelayed(this, 1000);   // tunggu maks 10 menit
                           }
                       }, 1000);
                   } catch (Exception e) {
-                      pesan("Gagal mengunduh: " + e.getMessage());
+                      pesan(t("Gagal mengunduh: ", "Download failed: ", "下载失败：") + e.getMessage());
                   }
               }
 
@@ -625,6 +631,11 @@ jobs:
                   @JavascriptInterface
                   public void ulang() {
                       runOnUiThread(new Runnable() { public void run() { web.loadUrl(URL_WEB); } });
+                  }
+
+                  @JavascriptInterface
+                  public void setBahasa(String b) {   // dari tombol 🌐 di web → pesan & layar aplikasi ikut bahasa ini
+                      pref().edit().putString("bahasa", "en".equals(b) || "zh".equals(b) ? b : "id").apply();
                   }
 
                   @JavascriptInterface
@@ -664,7 +675,7 @@ jobs:
                       return;
                   }
                   kembaliTerakhir = kini;
-                  Toast.makeText(this, "Tekan kembali sekali lagi untuk keluar", Toast.LENGTH_SHORT).show();
+                  Toast.makeText(this, t("Tekan kembali sekali lagi untuk keluar", "Press back again to exit", "再按一次返回键退出"), Toast.LENGTH_SHORT).show();
               }
 
               @Override
