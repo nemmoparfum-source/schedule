@@ -362,6 +362,9 @@ jobs:
                           String sk = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
                           if (sk.equals("http") || sk.equals("https")) {
                               String h = u.getHost() == null ? "" : u.getHost().toLowerCase();
+                              // file Google Drive / Docs (foto afkir, PDF laporan) dibuka di luar aplikasi,
+                              // supaya halaman admin tetap di tempat (tidak dimuat ulang & tidak minta PIN lagi)
+                              if (h.equals("drive.google.com") || h.equals("docs.google.com")) { bukaLuar(u); return true; }
                               if (h.endsWith("google.com") || h.endsWith("googleusercontent.com") || h.endsWith("gstatic.com")) return false;
                           }
                           if (sk.equals("data") || sk.equals("blob") || sk.equals("about") || sk.equals("javascript")) return false;
