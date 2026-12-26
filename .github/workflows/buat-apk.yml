@@ -37,7 +37,7 @@ jobs:
           echo "$VERSI" | grep -Eq '^[0-9]{1,6}$' || { echo "::error::Versi harus angka, mis. 1"; exit 1; }
           echo "$NAMA_APP" | grep -Eq '^[A-Za-z][A-Za-z0-9 ._-]{0,29}$' || { echo "::error::Nama aplikasi diawali huruf; hanya huruf, angka, spasi (maks 30)"; exit 1; }
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -420,10 +420,19 @@ jobs:
       - name: Bangun APK
         run: gradle assembleRelease --no-daemon --stacktrace
 
+      - name: Siapkan file APK
+        run: cp app/build/outputs/apk/release/app-release.apk "ScheduleCutting-v${VERSI}.apk"
+
+      - name: Simpan APK (cadangan, di halaman run ini bagian Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScheduleCutting-v${{ github.event.inputs.versi }}
+          path: ScheduleCutting-v*.apk
+
       - name: Terbitkan APK di Releases
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           NAMA_FILE="ScheduleCutting-v${VERSI}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$NAMA_FILE"
           gh release create "v${VERSI}-${GITHUB_RUN_NUMBER}" "$NAMA_FILE" --title "${NAMA_APP} versi ${VERSI}" --notes "Unduh ${NAMA_FILE} di bawah ini dari HP, lalu pasang."
