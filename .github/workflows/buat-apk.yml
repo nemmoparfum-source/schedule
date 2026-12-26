@@ -71,6 +71,7 @@ jobs:
           def versi = (System.getenv('VERSI') ?: '1').trim()
           def namaApp = (System.getenv('NAMA_APP') ?: 'Schedule Cutting').trim()
           def kode = namaApp.toLowerCase().replaceAll('[^a-z0-9]', '')
+          def namaFile = namaApp.replaceAll('[^A-Za-z0-9]', '')
           android {
               namespace 'id.cutting.schedule'
               compileSdk 34
@@ -82,6 +83,8 @@ jobs:
                   versionName versi + '.0'
                   buildConfigField 'String', 'WEB_URL', '"' + (System.getenv('WEB_URL') ?: '').trim() + '"'
                   resValue 'string', 'app_name', namaApp
+                  buildConfigField 'String', 'GH_REPO', '"' + (System.getenv('GITHUB_REPOSITORY') ?: '') + '"'
+                  buildConfigField 'String', 'APK_AWALAN', '"' + namaFile + '-v"'
               }
               buildFeatures { buildConfig true }
               signingConfigs {
@@ -110,6 +113,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
               <application
                   android:label="@string/app_name"
                   android:icon="@mipmap/ic_launcher"
@@ -163,10 +167,28 @@ jobs:
           package id.cutting.schedule;
 
           import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.app.DownloadManager;
+          import android.content.DialogInterface;
+          import android.content.SharedPreferences;
+          import android.database.Cursor;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.provider.Settings;
           import android.content.ContentResolver;
           import android.content.ContentValues;
           import android.content.Intent;
+          import android.animation.ObjectAnimator;
+          import android.animation.ValueAnimator;
           import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.FrameLayout;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
           import android.net.Uri;
           import android.os.Build;
           import android.os.Bundle;
@@ -186,7 +208,14 @@ jobs:
           import android.webkit.WebViewClient;
           import android.widget.Toast;
 
+          import java.io.BufferedReader;
+          import java.io.InputStreamReader;
           import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
 
           /**
            * Aplikasi pembungkus web Schedule Cutting (Google Apps Script).
@@ -196,7 +225,24 @@ jobs:
               private static final String URL_WEB = BuildConfig.WEB_URL;
               private static final int REQ_FILE = 7;
 
+              /**
+               * Halaman Apps Script = halaman luar Google (spanduk "Aplikasi ini dibuat oleh pengguna Google Apps Script")
+               * + bingkai (iframe) berisi web kita. Bingkai dibuat memenuhi layar penuh → tidak ada spanduk / sisa putih
+               * di bawah, dan tidak perlu dicubit. Kalau bingkai tidak ditemukan, halaman dibiarkan apa adanya.
+               */
+              private static final String JS_PENUH =
+                      "(function(){try{if(location.hostname.indexOf('script.google.com')<0)return;"
+                      + "var f=document.querySelector('iframe#sandboxFrame,iframe[src*=\"googleusercontent\"]');if(!f)return;"
+                      + "if(!document.getElementById('apkPenuh')){var s=document.createElement('style');s.id='apkPenuh';"
+                      + "s.textContent='html,body{margin:0!important;padding:0!important;overflow:hidden!important;height:100%!important;background:#F3F1F8!important}"
+                      + "iframe#sandboxFrame,iframe[src*=\"googleusercontent\"]{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;"
+                      + "width:100%!important;height:100%!important;max-width:none!important;border:0!important;margin:0!important;z-index:2147483647!important}';"
+                      + "(document.head||document.documentElement).appendChild(s);}"
+                      + "window.scrollTo(0,0);}catch(e){}})();";
+
               private WebView web;
+              private View pembuka;            // layar pembuka (ikon kecil + nama aplikasi + 3 titik)
+              private boolean pembukaTutup = false;
               private ValueCallback<Uri[]> pilihFile;
               private long kembaliTerakhir = 0;
 
@@ -208,16 +254,27 @@ jobs:
 
                   web = new WebView(this);
                   web.setBackgroundColor(Color.parseColor("#F3F1F8"));
-                  setContentView(web);
+                  FrameLayout akar = new FrameLayout(this);
+                  akar.setBackgroundColor(Color.parseColor("#1B1433"));
+                  akar.addView(web, new FrameLayout.LayoutParams(-1, -1));
+                  pembuka = buatPembuka();
+                  akar.addView(pembuka, new FrameLayout.LayoutParams(-1, -1));
+                  web.setInitialScale(0);
+                  web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
+                  setContentView(akar);
+                  // pengaman: layar pembuka ditutup paling lambat 15 detik walau web belum memberi kabar
+                  web.postDelayed(new Runnable() { public void run() { tutupPembuka(); } }, 15000);
 
                   WebSettings s = web.getSettings();
                   s.setJavaScriptEnabled(true);
                   s.setDomStorageEnabled(true);
                   s.setDatabaseEnabled(true);
-                  s.setUseWideViewPort(true);
-                  s.setLoadWithOverviewMode(true);
+                  s.setUseWideViewPort(false);        // lebar halaman = lebar layar HP (tidak perlu dicubit)
+                  s.setLoadWithOverviewMode(false);
                   s.setSupportZoom(false);
                   s.setBuiltInZoomControls(false);
+                  s.setDisplayZoomControls(false);
+                  s.setTextZoom(100);                 // ukuran huruf sama seperti di Chrome, tata letak tidak berantakan
                   s.setMediaPlaybackRequiresUserGesture(false);
                   s.setCacheMode(WebSettings.LOAD_DEFAULT);
                   s.setSupportMultipleWindows(false);
@@ -246,8 +303,23 @@ jobs:
                       }
 
                       @Override
+                      public void onPageCommitVisible(WebView v, String url) {
+                          v.evaluateJavascript(JS_PENUH, null);
+                      }
+
+                      @Override
+                      public void onPageFinished(final WebView v, String url) {
+                          v.evaluateJavascript(JS_PENUH, null);
+                          // bingkai web kadang baru dipasang Google sesudah halaman selesai → ulangi sebentar lagi
+                          v.postDelayed(new Runnable() { public void run() { v.evaluateJavascript(JS_PENUH, null); } }, 600);
+                          v.postDelayed(new Runnable() { public void run() { v.evaluateJavascript(JS_PENUH, null); } }, 2000);
+                          // web versi lama (belum memanggil AplikasiHP.siap) → tutup layar pembuka 3 detik setelah halaman selesai
+                          v.postDelayed(new Runnable() { public void run() { tutupPembuka(); } }, 3000);
+                      }
+
+                      @Override
                       public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
-                          if (r.isForMainFrame()) halamanGagal();
+                          if (r.isForMainFrame()) { halamanGagal(); tutupPembuka(); }
                       }
                   });
 
@@ -280,6 +352,69 @@ jobs:
                   } else {
                       web.loadUrl(URL_WEB);
                   }
+              }
+
+              private int dp(float v) {
+                  return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+              }
+
+              /** layar pembuka sederhana: ikon kecil, nama aplikasi, tiga titik emas berkedip pelan */
+              private View buatPembuka() {
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  l.setGravity(Gravity.CENTER);
+                  l.setBackgroundColor(Color.parseColor("#1B1433"));
+                  l.setClickable(true);   // sentuhan tidak tembus ke web di belakang
+
+                  ImageView ikon = new ImageView(this);
+                  GradientDrawable kotak = new GradientDrawable();
+                  kotak.setColor(Color.parseColor("#3D2B73"));
+                  kotak.setCornerRadius(dp(11));
+                  ikon.setBackground(kotak);
+                  ikon.setImageResource(R.drawable.ikon_depan);
+                  ikon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                  l.addView(ikon, new LinearLayout.LayoutParams(dp(46), dp(46)));
+
+                  TextView nama = new TextView(this);
+                  nama.setText(getString(R.string.app_name));
+                  nama.setTextColor(Color.parseColor("#E9E6F5"));
+                  nama.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                  nama.setLetterSpacing(0.11f);
+                  LinearLayout.LayoutParams pn = new LinearLayout.LayoutParams(-2, -2);
+                  pn.topMargin = dp(12);
+                  l.addView(nama, pn);
+
+                  LinearLayout titik = new LinearLayout(this);
+                  titik.setOrientation(LinearLayout.HORIZONTAL);
+                  LinearLayout.LayoutParams pt = new LinearLayout.LayoutParams(-2, -2);
+                  pt.topMargin = dp(14);
+                  l.addView(titik, pt);
+                  for (int i = 0; i < 3; i++) {
+                      View d = new View(this);
+                      GradientDrawable bulat = new GradientDrawable();
+                      bulat.setShape(GradientDrawable.OVAL);
+                      bulat.setColor(Color.parseColor("#F2C14E"));
+                      d.setBackground(bulat);
+                      LinearLayout.LayoutParams pd = new LinearLayout.LayoutParams(dp(5), dp(5));
+                      pd.leftMargin = dp(3);
+                      pd.rightMargin = dp(3);
+                      titik.addView(d, pd);
+                      ObjectAnimator a = ObjectAnimator.ofFloat(d, "alpha", 0.25f, 1f, 0.25f);
+                      a.setDuration(1200);
+                      a.setStartDelay(i * 150L);
+                      a.setRepeatCount(ValueAnimator.INFINITE);
+                      a.start();
+                  }
+                  return l;
+              }
+
+              /** layar pembuka memudar keluar (sekali saja) */
+              private void tutupPembuka() {
+                  if (pembukaTutup || pembuka == null) return;
+                  pembukaTutup = true;
+                  pembuka.animate().alpha(0f).setDuration(280).withEndAction(new Runnable() {
+                      public void run() { pembuka.setVisibility(View.GONE); }
+                  }).start();
               }
 
               private void bukaLuar(Uri u) {
@@ -348,6 +483,133 @@ jobs:
                   }
               }
 
+              // =====================================================================
+              //  CEK UPDATE APLIKASI (dari GitHub Releases repo publik)
+              //  Hanya saat tombol "🔄 Cek update aplikasi" di Beranda ditekan (tidak otomatis), aplikasi mencari file <AWALAN><versi>.apk terbaru.
+              //  Versi lebih tinggi → tawaran "Perbarui" → unduh → layar pasang Android (cukup tekan Perbarui).
+              // =====================================================================
+              private SharedPreferences pref() { return getSharedPreferences("aplikasi", MODE_PRIVATE); }
+
+              private void cekUpdate(final boolean paksa) {
+                  final String repo = BuildConfig.GH_REPO, awalan = BuildConfig.APK_AWALAN;
+                  if (repo == null || repo.isEmpty()) return;
+                  long kini = System.currentTimeMillis();
+                  if (!paksa && kini - pref().getLong("cekTerakhir", 0) < 3L * 3600 * 1000) return;
+                  pref().edit().putLong("cekTerakhir", kini).apply();
+                  new Thread(new Runnable() {
+                      public void run() {
+                          try {
+                              HttpURLConnection c = (HttpURLConnection) new URL("https://api.github.com/repos/" + repo + "/releases?per_page=30").openConnection();
+                              c.setConnectTimeout(10000);
+                              c.setReadTimeout(15000);
+                              c.setRequestProperty("Accept", "application/vnd.github+json");
+                              if (c.getResponseCode() != 200) { if (paksa) kabar("Belum bisa memeriksa update (kode " + c.getResponseCode() + "). Coba lagi nanti."); return; }
+                              BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+                              StringBuilder sb = new StringBuilder();
+                              String baris;
+                              while ((baris = br.readLine()) != null) sb.append(baris);
+                              br.close();
+                              JSONArray rel = new JSONArray(sb.toString());
+                              int terbaik = 0;
+                              String unduh = null;
+                              for (int i = 0; i < rel.length(); i++) {
+                                  JSONObject r = rel.getJSONObject(i);
+                                  if (r.optBoolean("draft") || r.optBoolean("prerelease")) continue;
+                                  JSONArray as = r.optJSONArray("assets");
+                                  if (as == null) continue;
+                                  for (int j = 0; j < as.length(); j++) {
+                                      JSONObject a = as.getJSONObject(j);
+                                      String nm = a.optString("name");
+                                      if (!nm.startsWith(awalan) || !nm.endsWith(".apk")) continue;
+                                      String angka = nm.substring(awalan.length(), nm.length() - 4);
+                                      if (!angka.matches("\\d{1,6}")) continue;
+                                      int v = Integer.parseInt(angka);
+                                      if (v > terbaik) { terbaik = v; unduh = a.optString("browser_download_url"); }
+                                  }
+                              }
+                              final int versiBaru = terbaik;
+                              final String link = unduh;
+                              if (link == null || versiBaru <= BuildConfig.VERSION_CODE) {
+                                  if (paksa) kabar("✅ Aplikasi sudah versi terbaru (versi " + BuildConfig.VERSION_CODE + ").");
+                                  return;
+                              }
+                              if (!paksa && pref().getInt("tunda", 0) == versiBaru && System.currentTimeMillis() < pref().getLong("tundaSampai", 0)) return;
+                              new Handler(Looper.getMainLooper()).post(new Runnable() { public void run() { tawarkanUpdate(versiBaru, link); } });
+                          } catch (Exception e) {
+                              if (paksa) kabar("Gagal memeriksa update. Periksa sinyal lalu coba lagi.");
+                          }
+                      }
+                  }).start();
+              }
+
+              private void kabar(final String t) {
+                  new Handler(Looper.getMainLooper()).post(new Runnable() { public void run() { pesan(t); } });
+              }
+
+              private void tawarkanUpdate(final int versiBaru, final String link) {
+                  if (isFinishing()) return;
+                  new AlertDialog.Builder(this)
+                          .setTitle("Ada versi baru aplikasi")
+                          .setMessage("Versi " + versiBaru + " sudah tersedia (sekarang versi " + BuildConfig.VERSION_CODE + ").\n\nTekan Perbarui, tunggu unduhan selesai, lalu tekan Perbarui / Instal di layar Android. Data dan login tidak hilang.")
+                          .setCancelable(true)
+                          .setPositiveButton("Perbarui", new DialogInterface.OnClickListener() {
+                              public void onClick(DialogInterface d, int w) { unduhUpdate(versiBaru, link); }
+                          })
+                          .setNegativeButton("Nanti", new DialogInterface.OnClickListener() {
+                              public void onClick(DialogInterface d, int w) {
+                                  pref().edit().putInt("tunda", versiBaru).putLong("tundaSampai", System.currentTimeMillis() + 24L * 3600 * 1000).apply();
+                              }
+                          })
+                          .show();
+              }
+
+              private void unduhUpdate(final int versiBaru, String link) {
+                  if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                      pesan("Izinkan \"Instal aplikasi tidak dikenal\" untuk aplikasi ini, lalu kembali dan tekan Cek update lagi.");
+                      try {
+                          startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                      } catch (Exception e) { }
+                      return;
+                  }
+                  try {
+                      final DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                      String nama = BuildConfig.APK_AWALAN + versiBaru + ".apk";
+                      DownloadManager.Request rq = new DownloadManager.Request(Uri.parse(link));
+                      rq.setTitle(nama);
+                      rq.setDescription("Mengunduh versi baru…");
+                      rq.setMimeType("application/vnd.android.package-archive");
+                      rq.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                      rq.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, nama + "." + System.currentTimeMillis());
+                      final long id = dm.enqueue(rq);
+                      pesan("Mengunduh versi " + versiBaru + "… tunggu sebentar.");
+                      final Handler h = new Handler(Looper.getMainLooper());
+                      h.postDelayed(new Runnable() {
+                          int putaran = 0;
+                          public void run() {
+                              Cursor c = dm.query(new DownloadManager.Query().setFilterById(id));
+                              int st = -1;
+                              if (c != null) {
+                                  if (c.moveToFirst()) st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                                  c.close();
+                              }
+                              if (st == DownloadManager.STATUS_SUCCESSFUL) {
+                                  Uri u = dm.getUriForDownloadedFile(id);
+                                  if (u == null) { pesan("File unduhan tidak ditemukan."); return; }
+                                  Intent pasang = new Intent(Intent.ACTION_VIEW);
+                                  pasang.setDataAndType(u, "application/vnd.android.package-archive");
+                                  pasang.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                                  try { startActivity(pasang); } catch (Exception e) { pesan("Tidak bisa membuka layar pasang: " + e.getMessage()); }
+                                  return;
+                              }
+                              if (st == DownloadManager.STATUS_FAILED) { pesan("Unduhan gagal. Periksa sinyal lalu tekan Cek update lagi."); return; }
+                              if (++putaran < 600) h.postDelayed(this, 1000);   // tunggu maks 10 menit
+                          }
+                      }, 1000);
+                  } catch (Exception e) {
+                      pesan("Gagal mengunduh: " + e.getMessage());
+                  }
+              }
+
               /** dipanggil dari web (window.AplikasiHP) */
               public class Jembatan {
                   @JavascriptInterface
@@ -363,6 +625,16 @@ jobs:
                   @JavascriptInterface
                   public void ulang() {
                       runOnUiThread(new Runnable() { public void run() { web.loadUrl(URL_WEB); } });
+                  }
+
+                  @JavascriptInterface
+                  public void siap() {   // web sudah tampil → layar pembuka ditutup
+                      runOnUiThread(new Runnable() { public void run() { tutupPembuka(); } });
+                  }
+
+                  @JavascriptInterface
+                  public void cekUpdate() {
+                      runOnUiThread(new Runnable() { public void run() { MainActivity.this.cekUpdate(true); } });
                   }
 
                   @JavascriptInterface
@@ -421,18 +693,18 @@ jobs:
         run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Siapkan file APK
-        run: cp app/build/outputs/apk/release/app-release.apk "ScheduleCutting-v${VERSI}.apk"
+        run: cp app/build/outputs/apk/release/app-release.apk "$(echo "$NAMA_APP" | tr -cd 'A-Za-z0-9')-v${VERSI}.apk"
 
       - name: Simpan APK (cadangan, di halaman run ini bagian Artifacts)
         uses: actions/upload-artifact@v4
         with:
-          name: ScheduleCutting-v${{ github.event.inputs.versi }}
-          path: ScheduleCutting-v*.apk
+          name: APK-v${{ github.event.inputs.versi }}
+          path: '*-v*.apk'
 
       - name: Terbitkan APK di Releases
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          NAMA_FILE="ScheduleCutting-v${VERSI}.apk"
-          gh release create "v${VERSI}-${GITHUB_RUN_NUMBER}" "$NAMA_FILE" --title "${NAMA_APP} versi ${VERSI}" --notes "Unduh ${NAMA_FILE} di bawah ini dari HP, lalu pasang."
+          NAMA_FILE="$(echo "$NAMA_APP" | tr -cd 'A-Za-z0-9')-v${VERSI}.apk"
+          gh release create "v${VERSI}-${GITHUB_RUN_NUMBER}" "$NAMA_FILE" --title "${NAMA_APP} versi ${VERSI}" --notes "Unduh ${NAMA_FILE} di bawah ini dari HP, lalu pasang. Di aplikasi versi 3 ke atas: Beranda → 🔄 Cek update aplikasi."
