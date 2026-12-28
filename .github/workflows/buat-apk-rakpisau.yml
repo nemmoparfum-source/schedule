@@ -1094,4 +1094,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           NAMA_FILE="$(echo "$NAMA_APP" | tr -cd 'A-Za-z0-9')-v${VERSI}.apk"
-          gh release create "v${VERSI}-${GITHUB_RUN_NUMBER}" "$NAMA_FILE" --title "${NAMA_APP} versi ${VERSI}" --notes "Unduh ${NAMA_FILE} di bawah ini dari HP, lalu pasang. Yang sudah memasang: buka aplikasinya, nanti muncul tawaran Perbarui."
+          gh release create "${NAMA_FILE%.apk}-${GITHUB_RUN_NUMBER}" "$NAMA_FILE" --title "${NAMA_APP} versi ${VERSI}" --notes "Unduh ${NAMA_FILE} di bawah ini dari HP, lalu pasang. Yang sudah memasang: buka aplikasinya, nanti muncul tawaran Perbarui."
